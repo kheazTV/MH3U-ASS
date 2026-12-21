@@ -308,3 +308,8 @@ AssToDexTest/
 !/Athena's ASS MH3G/Data/**
 /Athena's ASS MH3G/Data/mycharms**
 /ASStoDexTest
+
+# Node / build output
+node_modules/
+dist/
+dist-portable/
