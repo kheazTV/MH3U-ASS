@@ -78,8 +78,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete portable --yes --cleanup-tag 2>/dev/null || true
-          gh release create portable release/MH3U-ASS-Portable.html \
+          gh release delete portable --repo "${GITHUB_REPOSITORY}" --yes --cleanup-tag 2>/dev/null || true
+          gh release create portable release/MH3U-ASS-Portable.html --repo "${GITHUB_REPOSITORY}" \
             --title "Portable (latest)" \
             --notes "Eigenständige Einzeldatei — herunterladen und per Doppelklick öffnen. / Standalone single file — download and double-click." \
             --latest
@@ -88,8 +88,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" release/MH3U-ASS-Portable.html \
+          gh release create "${GITHUB_REF_NAME}" release/MH3U-ASS-Portable.html --repo "${GITHUB_REPOSITORY}" \
             --title "MH3U-ASS ${GITHUB_REF_NAME}" \
             --notes "Portable single-file build for ${GITHUB_REF_NAME}." \
             --latest
