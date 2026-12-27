@@ -3,7 +3,7 @@ import type { Locale } from './types';
 import { LOCALES, detectLocale, getDB } from './db';
 import { STR } from './i18n';
 import { searchSets, type Charm, type Options, type Requirement, type SetResult } from './search';
-import { loadCharms, saveCharms } from './charms';
+import { loadCharms, saveCharms, loadExcludedDecos, saveExcludedDecos } from './charms';
 
 const SLOT_KEYS = ['head', 'body', 'arms', 'waist', 'legs'] as const;
 const SLOT_LABELS = {
@@ -81,19 +81,37 @@ export function App() {
     jap: false,
     lowerTier: false,
     weaponSlots: 0,
+    decoProgress: true,
   });
   const set = <K extends keyof Options>(key: K, value: Options[K]) => setOpt((o) => ({ ...o, [key]: value }));
+
+  // --- disabled decorations ---
+  const [excluded, setExcluded] = useState<number[]>(() => loadExcludedDecos());
+  const persistExcluded = (list: number[]) => {
+    setExcluded(list);
+    saveExcludedDecos(list);
+  };
+  const excludeDeco = (idx: number) => {
+    if (excluded.includes(idx)) return;
+    persistExcluded([...excluded, idx]);
+    runSearch([...excluded, idx]);
+  };
+  const reenableDeco = (idx: number) => {
+    const next = excluded.filter((x) => x !== idx);
+    persistExcluded(next);
+    runSearch(next);
+  };
 
   // --- search ---
   const [results, setResults] = useState<SetResult[] | null>(null);
   const [truncated, setTruncated] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const doSearch = () => {
+  const runSearch = (exclOverride?: number[]) => {
     if (reqs.length === 0 || busy) return;
     setBusy(true);
     setTimeout(() => {
-      const out = searchSets(db, reqs, activeCharm, opt);
+      const out = searchSets(db, reqs, activeCharm, { ...opt, excludedDecos: exclOverride ?? excluded });
       setResults(out.results);
       setTruncated(out.truncated);
       setBusy(false);
@@ -102,6 +120,11 @@ export function App() {
   };
 
   const abilityName = (i: number) => db.abilities[i]?.n ?? '?';
+  const decoAvail = (idx: number) => {
+    const d = db.decorations[idx];
+    if (!d) return '';
+    return de ? ` verfügbar ab HR ${d.hr} / Dorf ${d.el} Sternen` : ` available from HR ${d.hr} / village ${d.el} stars`;
+  };
   const sortedAbilities = useMemo(
     () => db.abilities.map((a) => ({ i: a.i, n: a.n })).sort((a, b) => a.n.localeCompare(b.n)),
     [db],
@@ -299,10 +322,33 @@ export function App() {
             <input type="checkbox" checked={opt.lowerTier} onChange={(e) => set('lowerTier', (e.target as HTMLInputElement).checked)} />
             {t.allowLower}
           </label>
+          <label class="check">
+            <input type="checkbox" checked={opt.decoProgress} onChange={(e) => set('decoProgress', (e.target as HTMLInputElement).checked)} />
+            {t.decoProgress}
+          </label>
         </div>
       </section>
 
-      <button class="findbtn" disabled={reqs.length === 0 || busy} onClick={doSearch}>
+      {excluded.length > 0 && (
+        <section class="card">
+          <h2>🚫 {t.excludedDecos}</h2>
+          <div class="chips">
+            {excluded.map((idx) => (
+              <span class="chip chipdanger" key={idx} title={decoAvail(idx)}>
+                {db.decorations[idx]?.n ?? `#${idx}`}
+                <button onClick={() => reenableDeco(idx)}>✕</button>
+              </span>
+            ))}
+          </div>
+          <p class="hint">
+            <button class="ghost small" onClick={() => { persistExcluded([]); runSearch([]); }}>
+              {t.reenableAll}
+            </button>
+          </p>
+        </section>
+      )}
+
+      <button class="findbtn" disabled={reqs.length === 0 || busy} onClick={() => runSearch()}>
         {busy ? t.searching : `🔍 ${t.find}`}
       </button>
 
@@ -315,8 +361,17 @@ export function App() {
           <>
             {truncated && <p class="hint">{t.truncatedHint}</p>}
             {results.map((r, i) => (
-              <ResultCard key={i} r={r} reqs={reqs} db={db} t={t} slotLabels={SLOT_LABELS[de ? 'de' : 'en']} abilityName={abilityName} />
-
+              <ResultCard
+                key={i}
+                r={r}
+                reqs={reqs}
+                db={db}
+                t={t}
+                slotLabels={SLOT_LABELS[de ? 'de' : 'en']}
+                abilityName={abilityName}
+                onExclude={excludeDeco}
+                decoAvail={decoAvail}
+              />
             ))}
           </>
         )}
@@ -334,8 +389,10 @@ function ResultCard(props: {
   t: (typeof STR)['en'];
   slotLabels: readonly string[];
   abilityName: (i: number) => string;
+  onExclude: (idx: number) => void;
+  decoAvail: (idx: number) => string;
 }) {
-  const { r, reqs, db, t, slotLabels, abilityName } = props;
+  const { r, reqs, db, t, slotLabels, abilityName, onExclude, decoAvail } = props;
   return (
     <div class="setcard">
       <div class="sethead">
@@ -374,10 +431,21 @@ function ResultCard(props: {
         })}
       </div>
       {r.decos.length > 0 && (
-        <p class="decos">
-          <b>{t.jewels}:</b>{' '}
-          {r.decos.map((d) => `×${d.count} ${db.decorations[d.deco].n}${d.body ? ' ●' : ''}`).join(' · ')}
-        </p>
+        <div class="decos">
+          <b>{t.jewels}:</b>
+          <div class="decochips">
+            {r.decos.map((d) => (
+              <button
+                class="decochip"
+                title={decoAvail(d.deco) + ' · ' + t.decoExclude}
+                onClick={() => onExclude(d.deco)}
+              >
+                ×{d.count} {db.decorations[d.deco].n}
+                {d.body ? ' ●' : ''} <span class="ban">🚫</span>
+              </button>
+            ))}
+          </div>
+        </div>
       )}
     </div>
   );

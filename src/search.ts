@@ -20,6 +20,8 @@ export interface Options {
   jap: boolean;
   lowerTier: boolean; // allow armor below current progress tier
   weaponSlots: number; // 0..3
+  decoProgress: boolean; // filter decorations by HR/village availability
+  excludedDecos?: number[]; // decoration db indices disabled by the user
 }
 export interface DecoLine {
   deco: number; // index into decorations
@@ -109,9 +111,14 @@ export function searchSets(db: DB, reqs: Requirement[], charm: Charm | null, opt
   });
 
   // ---- 3) decoration candidates per requirement (primary ability only, like the original) ----
+  const excluded = new Set(opt.excludedDecos ?? []);
   const decoFor: (DecoRec[] | undefined)[] = reqs.map((r) => {
     const cands = db.decorations
       .filter((d) => d.ab.length > 0 && d.ab[0][0] === r.ability)
+      // availability, mirroring Decoration::MatchesQuery in the original
+      .filter((d) => !(opt.decoProgress && d.hr > opt.hr && d.el > opt.elder))
+      .filter((d) => !excluded.has(db.decorations.indexOf(d)))
+      // avoid jewels that hurt another required tree
       .filter((d) => !d.ab.slice(1).some(([ab, p]) => p < 0 && reqAbilities.has(ab)))
       .sort((x, y) => y.ab[0][1] - x.ab[0][1] || x.s - y.s);
     return cands.length ? cands : undefined;

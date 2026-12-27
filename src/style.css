@@ -384,6 +384,38 @@ button.ghost:hover {
 .decos b {
   color: var(--fg);
 }
+.decochips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.decochip {
+  background: var(--card2);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 3px 10px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.decochip:hover {
+  border-color: var(--miss);
+}
+.decochip .ban {
+  opacity: 0.35;
+  font-size: 11px;
+}
+.decochip:hover .ban {
+  opacity: 1;
+}
+.chipdanger {
+  border-color: var(--miss);
+}
+button.ghost.small {
+  font-size: 12.5px;
+  padding: 5px 10px;
+}
 
 .hint {
   color: var(--muted);
