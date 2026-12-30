@@ -17,3 +17,19 @@ export function detectLocale(): Locale {
   if (typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('de')) return 'Deutsch';
   return 'English';
 }
+
+/**
+ * Material indices whose EN name marks them as rare endgame drops
+ * (Pallium / Mantle / Gem / Ruby families). Locale-independent: matched on the
+ * always-bundled English names, keyed by the shared material index.
+ */
+let rareMaterials: Set<number> | null = null;
+export function getRareMaterialIndices(): number[] {
+  if (!rareMaterials) {
+    const re = /\b(pallium|mantle|gem|rub(?:y|ies))\b/i;
+    rareMaterials = new Set(
+      (English as unknown as DB).materials.filter((m) => re.test(m.n)).map((m) => m.i),
+    );
+  }
+  return [...rareMaterials];
+}

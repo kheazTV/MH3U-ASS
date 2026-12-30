@@ -22,6 +22,11 @@ export interface Options {
   weaponSlots: number; // 0..3
   decoProgress: boolean; // filter decorations by HR/village availability
   excludedDecos?: number[]; // decoration db indices disabled by the user
+  ownedPieces?: string[]; // "slot:idx" keys the player has crafted
+  excludedPieces?: string[]; // "slot:idx" keys disabled by the player
+  ownedOnly?: boolean; // search only among ownedPieces
+  excludeRareMats?: boolean; // drop pieces requiring Pallium/Mantle/Gem materials
+  rareMaterialIdx?: number[]; // material indices counted as "rare"
 }
 export interface DecoLine {
   deco: number; // index into decorations
@@ -55,15 +60,24 @@ export function searchSets(db: DB, reqs: Requirement[], charm: Charm | null, opt
   const reqAbilities = new Set(reqs.map((r) => r.ability));
 
   // ---- 1) availability filter (mirrors Armor::MatchesQuery); carries db index ----
-  const lists: { a: ArmorRec; i: number }[][] = SLOTS.map((slot) =>
+  const owned = new Set(opt.ownedPieces ?? []);
+  const pieceExcluded = new Set(opt.excludedPieces ?? []);
+  const rareMats = opt.excludeRareMats ? new Set(opt.rareMaterialIdx ?? []) : null;
+  const lists: { a: ArmorRec; i: number; key: string }[][] = SLOTS.map((slot) =>
     db.armors[slot]
-      .map((a, i) => ({ a, i }))
-      .filter(({ a }) => {
+      .map((a, i) => ({ a, i, key: `${slot}:${i}` }))
+      .filter(({ a, key }) => {
+        if (pieceExcluded.has(key)) return false;
+        // physical restrictions apply to everyone
+        if (a.ty !== 0 && a.ty !== opt.type) return false;
+        if (a.g !== 0 && a.g !== opt.gender) return false;
+        // owned pieces were crafted by the player: bypass progress/event/rarity gates
+        if (owned.has(key)) return true;
+        if (opt.ownedOnly) return false;
+        if (rareMats && a.m.some(([m]) => rareMats.has(m))) return false;
         if (a.pi === 1 && !opt.piercing) return false;
         if (a.je === 1 && !opt.event) return false;
         if (a.jp === 1 && !opt.jap) return false;
-        if (a.ty !== 0 && a.ty !== opt.type) return false;
-        if (a.g !== 0 && a.g !== opt.gender) return false;
         if (!opt.lowerTier && (hrTier(a.hr) < hrTier(opt.hr) || veTier(a.el) < veTier(opt.elder))) return false;
         if (a.hr > opt.hr && a.el > opt.elder) return false;
         return true;
@@ -89,13 +103,13 @@ export function searchSets(db: DB, reqs: Requirement[], charm: Charm | null, opt
     return strict;
   };
 
-  const keep: { i: number; a: ArmorRec }[][] = lists.map((list) => {
+  const keep: { i: number; a: ArmorRec; key: string }[][] = lists.map((list) => {
     const arr = list.filter(({ a }) => a.s > 0 || hasTorso(a) || reqs.some((r) => ptsAt(a, r.ability) > 0));
-    const out: { i: number; a: ArmorRec }[] = [];
+    const out: { i: number; a: ArmorRec; key: string }[] = [];
     for (let x = 0; x < arr.length; x++) {
-      const { a } = arr[x];
-      if (hasTorso(a)) {
-        out.push(arr[x]);
+      const { a, key } = arr[x];
+      if (hasTorso(a) || owned.has(key)) {
+        out.push(arr[x]); // torso-up and personally owned pieces are never pruned
         continue;
       }
       let dominated = false;

@@ -68,5 +68,8 @@ Version tags (`v*`) additionally produce a fixed release.
 
 - ✅ In: skill search, mixed sets, charms, decorations, DE/EN/JA/FR/ZH data
   (UI starts DE/EN), PWA + portable, offline.
+- ✅ In: decoration availability filter (progress sliders) + manual jewel
+  blacklist; armor inventory — mark pieces as owned/excluded, "only use
+  crafted pieces" mode, auto-exclude pieces needing Pallium/Mantle/Gem drops.
 - ⛔ Out (for now): charm import from game dumps, new-game data updates beyond
   the shipped Athena data (re-run `npm run convert` when upstream data changes).
