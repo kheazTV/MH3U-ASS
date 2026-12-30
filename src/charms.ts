@@ -40,30 +40,3 @@ export function saveExcludedDecos(indices: number[]): void {
     // storage full/blocked — ignore
   }
 }
-
-const PIECES_KEY = 'mh3u-ass-pieces-v1';
-
-export interface PieceMarks {
-  owned: string[]; // "slot:idx"
-  excluded: string[]; // "slot:idx"
-}
-
-export function loadPieceMarks(): PieceMarks {
-  try {
-    const raw = localStorage.getItem(PIECES_KEY);
-    if (!raw) return { owned: [], excluded: [] };
-    const parsed = JSON.parse(raw);
-    const arr = (x: unknown) => (Array.isArray(x) ? x.filter((y) => typeof y === 'string') : []);
-    return { owned: arr(parsed.owned), excluded: arr(parsed.excluded) };
-  } catch {
-    return { owned: [], excluded: [] };
-  }
-}
-
-export function savePieceMarks(marks: PieceMarks): void {
-  try {
-    localStorage.setItem(PIECES_KEY, JSON.stringify(marks));
-  } catch {
-    // storage full/blocked — ignore
-  }
-}

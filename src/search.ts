@@ -22,11 +22,10 @@ export interface Options {
   weaponSlots: number; // 0..3
   decoProgress: boolean; // filter decorations by HR/village availability
   excludedDecos?: number[]; // decoration db indices disabled by the user
-  ownedPieces?: string[]; // "slot:idx" keys the player has crafted
-  excludedPieces?: string[]; // "slot:idx" keys disabled by the player
-  ownedOnly?: boolean; // search only among ownedPieces
+  excludedPieces?: string[]; // "slot:idx" keys disabled by the player (session only)
   excludeRareMats?: boolean; // drop pieces requiring Pallium/Mantle/Gem materials
   rareMaterialIdx?: number[]; // material indices counted as "rare"
+  pieceWhitelist?: Partial<Record<'head' | 'body' | 'arms' | 'waist' | 'legs', string[]>>; // per-slot "only these" keys (session only)
 }
 export interface DecoLine {
   deco: number; // index into decorations
@@ -60,7 +59,6 @@ export function searchSets(db: DB, reqs: Requirement[], charm: Charm | null, opt
   const reqAbilities = new Set(reqs.map((r) => r.ability));
 
   // ---- 1) availability filter (mirrors Armor::MatchesQuery); carries db index ----
-  const owned = new Set(opt.ownedPieces ?? []);
   const pieceExcluded = new Set(opt.excludedPieces ?? []);
   const rareMats = opt.excludeRareMats ? new Set(opt.rareMaterialIdx ?? []) : null;
   const lists: { a: ArmorRec; i: number; key: string }[][] = SLOTS.map((slot) =>
@@ -71,9 +69,10 @@ export function searchSets(db: DB, reqs: Requirement[], charm: Charm | null, opt
         // physical restrictions apply to everyone
         if (a.ty !== 0 && a.ty !== opt.type) return false;
         if (a.g !== 0 && a.g !== opt.gender) return false;
-        // owned pieces were crafted by the player: bypass progress/event/rarity gates
-        if (owned.has(key)) return true;
-        if (opt.ownedOnly) return false;
+        // per-slot whitelist ("only these"): whitelisted pieces are crafted by
+        // the player, so they bypass progress/event/rarity gates
+        const wl = opt.pieceWhitelist?.[slot];
+        if (wl && wl.length > 0) return wl.includes(key);
         if (rareMats && a.m.some(([m]) => rareMats.has(m))) return false;
         if (a.pi === 1 && !opt.piercing) return false;
         if (a.je === 1 && !opt.event) return false;
@@ -107,9 +106,9 @@ export function searchSets(db: DB, reqs: Requirement[], charm: Charm | null, opt
     const arr = list.filter(({ a }) => a.s > 0 || hasTorso(a) || reqs.some((r) => ptsAt(a, r.ability) > 0));
     const out: { i: number; a: ArmorRec; key: string }[] = [];
     for (let x = 0; x < arr.length; x++) {
-      const { a, key } = arr[x];
-      if (hasTorso(a) || owned.has(key)) {
-        out.push(arr[x]); // torso-up and personally owned pieces are never pruned
+      const { a } = arr[x];
+      if (hasTorso(a)) {
+        out.push(arr[x]);
         continue;
       }
       let dominated = false;

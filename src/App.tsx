@@ -3,15 +3,7 @@ import type { Locale } from './types';
 import { LOCALES, detectLocale, getDB, getRareMaterialIndices } from './db';
 import { STR } from './i18n';
 import { searchSets, type Charm, type Options, type Requirement, type SetResult } from './search';
-import {
-  loadCharms,
-  saveCharms,
-  loadExcludedDecos,
-  saveExcludedDecos,
-  loadPieceMarks,
-  savePieceMarks,
-  type PieceMarks,
-} from './charms';
+import { loadCharms, saveCharms, loadExcludedDecos, saveExcludedDecos } from './charms';
 
 const SLOT_KEYS = ['head', 'body', 'arms', 'waist', 'legs'] as const;
 const SLOT_LABELS = {
@@ -90,12 +82,11 @@ export function App() {
     lowerTier: false,
     weaponSlots: 0,
     decoProgress: true,
-    ownedOnly: false,
     excludeRareMats: false,
   });
   const set = <K extends keyof Options>(key: K, value: Options[K]) => setOpt((o) => ({ ...o, [key]: value }));
 
-  // --- disabled decorations ---
+  // --- disabled decorations (persisted) ---
   const [excluded, setExcluded] = useState<number[]>(() => loadExcludedDecos());
   const persistExcluded = (list: number[]) => {
     setExcluded(list);
@@ -112,35 +103,42 @@ export function App() {
     runSearch({ excludedDecos: next });
   };
 
-  // --- armor piece marks (owned / excluded) ---
-  const [marks, setMarks] = useState<PieceMarks>(() => loadPieceMarks());
-  const persistMarks = (m: PieceMarks) => {
-    setMarks(m);
-    savePieceMarks(m);
+  // --- excluded armor pieces (session only, never stored) ---
+  const [pieceExcluded, setPieceExcluded] = useState<string[]>([]);
+  const excludePiece = (key: string) => {
+    if (pieceExcluded.includes(key)) return;
+    const next = [...pieceExcluded, key];
+    setPieceExcluded(next);
+    runSearch({ pieceExcluded: next });
   };
-  const markPiece = (key: string, kind: 'owned' | 'excluded') => {
-    const ownedSet = new Set(marks.owned);
-    const exclSet = new Set(marks.excluded);
-    if (kind === 'owned') {
-      exclSet.delete(key);
-      if (ownedSet.has(key)) ownedSet.delete(key);
-      else ownedSet.add(key);
-    } else {
-      ownedSet.delete(key);
-      if (exclSet.has(key)) exclSet.delete(key);
-      else exclSet.add(key);
-    }
-    const next = { owned: [...ownedSet], excluded: [...exclSet] };
-    persistMarks(next);
-    runSearch({ pieceOwned: next.owned, pieceExcluded: next.excluded });
+  const reenablePiece = (key: string) => {
+    const next = pieceExcluded.filter((x) => x !== key);
+    setPieceExcluded(next);
+    runSearch({ pieceExcluded: next });
   };
-  const markSetOwned = (pieces: [number, number][]) => {
-    const ownedSet = new Set(marks.owned);
-    for (const [s, i] of pieces) ownedSet.add(`${SLOT_KEYS[s]}:${i}`);
-    const next = { owned: [...ownedSet], excluded: marks.excluded };
-    persistMarks(next);
-    runSearch({ pieceOwned: next.owned, pieceExcluded: next.excluded });
+
+  // --- per-slot whitelist (session only): "only these pieces" per slot ---
+  const [slotFilter, setSlotFilter] = useState<Record<(typeof SLOT_KEYS)[number], string[]>>({
+    head: [],
+    body: [],
+    arms: [],
+    waist: [],
+    legs: [],
+  });
+  const [openSlot, setOpenSlot] = useState<string | null>(null);
+  const [slotQuery, setSlotQuery] = useState('');
+  const toggleSlotPiece = (slot: (typeof SLOT_KEYS)[number], key: string) => {
+    const cur = slotFilter[slot];
+    const next = cur.includes(key) ? cur.filter((x) => x !== key) : [...cur, key];
+    const updated = { ...slotFilter, [slot]: next };
+    setSlotFilter(updated);
+    runSearch({ whitelist: updated });
   };
+  const activeWhitelist = useMemo(() => {
+    const out: Options['pieceWhitelist'] = {};
+    for (const s of SLOT_KEYS) if (slotFilter[s].length > 0) out[s] = slotFilter[s];
+    return Object.keys(out).length > 0 ? out : undefined;
+  }, [slotFilter]);
 
   // --- search ---
   const [results, setResults] = useState<SetResult[] | null>(null);
@@ -149,8 +147,8 @@ export function App() {
 
   const runSearch = (overrides?: {
     excludedDecos?: number[];
-    pieceOwned?: string[];
     pieceExcluded?: string[];
+    whitelist?: Options['pieceWhitelist'];
   }) => {
     if (reqs.length === 0 || busy) return;
     setBusy(true);
@@ -158,8 +156,8 @@ export function App() {
       const out = searchSets(db, reqs, activeCharm, {
         ...opt,
         excludedDecos: overrides?.excludedDecos ?? excluded,
-        ownedPieces: overrides?.pieceOwned ?? marks.owned,
-        excludedPieces: overrides?.pieceExcluded ?? marks.excluded,
+        excludedPieces: overrides?.pieceExcluded ?? pieceExcluded,
+        pieceWhitelist: overrides?.whitelist ?? activeWhitelist,
         rareMaterialIdx: getRareMaterialIndices(),
       });
       setResults(out.results);
@@ -171,28 +169,14 @@ export function App() {
 
   const abilityName = (i: number) => db.abilities[i]?.n ?? '?';
   const slotLabels = SLOT_LABELS[de ? 'de' : 'en'];
-  const [pieceQuery, setPieceQuery] = useState('');
-  const rareSet = useMemo(() => new Set(getRareMaterialIndices()), []);
-  const allPieces = useMemo(
-    () =>
-      SLOT_KEYS.flatMap((slot, s) =>
-        db.armors[slot].map((a, i) => ({
-          key: `${slot}:${i}`,
-          slot: s,
-          a,
-          rare: a.m.some(([m]) => rareSet.has(m)),
-          mats: a.m.map(([m, c]) => `${db.materials[m].n} ×${c}`).join(', '),
-        })),
-      ),
-    [db, rareSet],
-  );
-  const pieceHits = useMemo(() => {
-    const q = pieceQuery.trim().toLowerCase();
-    if (!q) return [];
-    return allPieces.filter((p) => p.a.n.toLowerCase().includes(q)).slice(0, 40);
-  }, [pieceQuery, allPieces]);
-  const pieceState = (key: string): 'owned' | 'excluded' | undefined =>
-    marks.owned.includes(key) ? 'owned' : marks.excluded.includes(key) ? 'excluded' : undefined;
+  const slotHits = useMemo(() => {
+    if (!openSlot) return [];
+    const q = slotQuery.trim().toLowerCase();
+    return db.armors[openSlot as (typeof SLOT_KEYS)[number]]
+      .map((a, i) => ({ key: `${openSlot}:${i}`, a }))
+      .filter((p) => !q || p.a.n.toLowerCase().includes(q))
+      .slice(0, 40);
+  }, [openSlot, slotQuery, db]);
   const decoAvail = (idx: number) => {
     const d = db.decorations[idx];
     if (!d) return '';
@@ -403,10 +387,6 @@ export function App() {
             <input type="checkbox" checked={opt.excludeRareMats} onChange={(e) => set('excludeRareMats', (e.target as HTMLInputElement).checked)} />
             {t.excludeRare}
           </label>
-          <label class="check">
-            <input type="checkbox" checked={opt.ownedOnly} onChange={(e) => set('ownedOnly', (e.target as HTMLInputElement).checked)} />
-            {t.ownedOnly}
-          </label>
         </div>
       </section>
 
@@ -429,53 +409,78 @@ export function App() {
         </section>
       )}
 
-      <section class="card">
-        <h2>🛡 {t.inventory}</h2>
-        <p class="hint">
-          ✓ {t.piecesOwned}: <b>{marks.owned.length}</b> · 🚫 {t.piecesExcluded}: <b>{marks.excluded.length}</b>
-        </p>
-        <input
-          class="text"
-          type="search"
-          placeholder={t.pieceSearch}
-          value={pieceQuery}
-          onInput={(e) => setPieceQuery((e.target as HTMLInputElement).value)}
-        />
-        {marks.owned.length + marks.excluded.length === 0 && !pieceQuery && <p class="hint">{t.noMarks}</p>}
-        {pieceHits.length > 0 && (
-          <ul class="skilllist">
-            {pieceHits.map((p) => {
-              const st = pieceState(p.key);
+      {pieceExcluded.length > 0 && (
+        <section class="card">
+          <h2>🚫 {t.excludedPieces}</h2>
+          <div class="chips">
+            {pieceExcluded.map((key) => {
+              const [slot, idx] = key.split(':');
+              const a = db.armors[slot as (typeof SLOT_KEYS)[number]]?.[+idx];
               return (
-                <li key={p.key}>
-                  <div class="piecerow">
-                    <span class="piecename" title={p.mats}>
-                      {p.a.n}
-                      {p.rare && <span class="rareflag" title={t.rareMats}> 🔺</span>}
-                      <small> · R{p.a.r} · {slotLabels[p.slot]}</small>
-                    </span>
-                    <span class="pieceactions">
-                      <button
-                        class={st === 'owned' ? 'markbtn on' : 'markbtn'}
-                        title={t.markOwned}
-                        onClick={() => markPiece(p.key, 'owned')}
-                      >
-                        ✓
-                      </button>
-                      <button
-                        class={st === 'excluded' ? 'markbtn danger on' : 'markbtn danger'}
-                        title={t.markExcluded}
-                        onClick={() => markPiece(p.key, 'excluded')}
-                      >
-                        🚫
-                      </button>
-                    </span>
-                  </div>
-                </li>
+                <span class="chip chipdanger" key={key}>
+                  {a?.n ?? key}
+                  <button onClick={() => reenablePiece(key)}>✕</button>
+                </span>
               );
             })}
-          </ul>
-        )}
+          </div>
+          <p class="hint">
+            <button class="ghost small" onClick={() => { setPieceExcluded([]); runSearch({ pieceExcluded: [] }); }}>
+              {t.reenableAll}
+            </button>
+          </p>
+        </section>
+      )}
+
+      <section class="card">
+        <h2>🎯 {t.pieceFilter}</h2>
+        <p class="hint">{t.pieceFilterHint}</p>
+        <div class="slotrows">
+          {SLOT_KEYS.map((slot) => (
+            <div class="slotrow" key={slot}>
+              <button class="slotrowhead" onClick={() => { setOpenSlot(openSlot === slot ? null : slot); setSlotQuery(''); }}>
+                <span>{slotLabels[SLOT_KEYS.indexOf(slot)]}</span>
+                <span class="slotcount">
+                  {slotFilter[slot].length > 0 ? `${slotFilter[slot].length} ${t.piecesSelected}` : t.allPieces}
+                </span>
+              </button>
+              {slotFilter[slot].length > 0 && (
+                <div class="chips">
+                  {slotFilter[slot].map((key) => {
+                    const i = +key.split(':')[1];
+                    return (
+                      <span class="chip" key={key}>
+                        {db.armors[slot][i]?.n ?? key}
+                        <button onClick={() => toggleSlotPiece(slot, key)}>✕</button>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+              {openSlot === slot && (
+                <div class="slotbody">
+                  <input
+                    class="text"
+                    type="search"
+                    placeholder={t.pieceSearch}
+                    value={slotQuery}
+                    onInput={(e) => setSlotQuery((e.target as HTMLInputElement).value)}
+                  />
+                  <ul class="skilllist">
+                    {slotHits.map((p) => (
+                      <li key={p.key}>
+                        <button class={slotFilter[slot].includes(p.key) ? 'on' : ''} onClick={() => toggleSlotPiece(slot, p.key)}>
+                          <b>{p.a.n}</b>
+                          <span>R{p.a.r} · {'◯'.repeat(p.a.s)}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
       </section>
 
       <button class="findbtn" disabled={reqs.length === 0 || busy} onClick={() => runSearch()}>
@@ -501,10 +506,8 @@ export function App() {
                 abilityName={abilityName}
                 onExclude={excludeDeco}
                 decoAvail={decoAvail}
-                pieceState={pieceState}
-                onMarkPiece={markPiece}
-                onMarkSetOwned={markSetOwned}
-                tMarkSet={t.markSetOwned}
+                onExcludePiece={excludePiece}
+                tExcludePiece={t.pieceExclude}
               />
             ))}
           </>
@@ -525,12 +528,10 @@ function ResultCard(props: {
   abilityName: (i: number) => string;
   onExclude: (idx: number) => void;
   decoAvail: (idx: number) => string;
-  pieceState: (key: string) => 'owned' | 'excluded' | undefined;
-  onMarkPiece: (key: string, kind: 'owned' | 'excluded') => void;
-  onMarkSetOwned: (pieces: [number, number][]) => void;
-  tMarkSet: string;
+  onExcludePiece: (key: string) => void;
+  tExcludePiece: string;
 }) {
-  const { r, reqs, db, t, slotLabels, abilityName, onExclude, decoAvail, pieceState, onMarkPiece, onMarkSetOwned, tMarkSet } = props;
+  const { r, reqs, db, t, slotLabels, abilityName, onExclude, decoAvail, onExcludePiece, tExcludePiece } = props;
   return (
     <div class="setcard">
       <div class="sethead">
@@ -540,36 +541,19 @@ function ResultCard(props: {
         <span class="setslots">
           {t.leftSlots}: {'◯'.repeat(r.slotsLeft) || '—'}
         </span>
-        <button class="ghost small" title={tMarkSet} onClick={() => onMarkSetOwned(r.pieces)}>
-          {tMarkSet}
-        </button>
       </div>
       <ul class="pieces">
         {r.pieces.map(([s, idx]) => {
           const a = db.armors[SLOT_KEYS[s]][idx];
           const key = `${SLOT_KEYS[s]}:${idx}`;
-          const st = pieceState(key);
           return (
             <li key={s}>
               <span class="slotlabel">{slotLabels[s]}</span>
               <span class="piece">{a.n}</span>
               <span class="pieceslots">{'◯'.repeat(a.s)}</span>
-              <span class="pieceactions">
-                <button
-                  class={st === 'owned' ? 'markbtn on' : 'markbtn'}
-                  title={t.markOwned}
-                  onClick={() => onMarkPiece(key, 'owned')}
-                >
-                  ✓
-                </button>
-                <button
-                  class={st === 'excluded' ? 'markbtn danger on' : 'markbtn danger'}
-                  title={t.markExcluded}
-                  onClick={() => onMarkPiece(key, 'excluded')}
-                >
-                  🚫
-                </button>
-              </span>
+              <button class="markbtn danger" title={tExcludePiece} onClick={() => onExcludePiece(key)}>
+                🚫
+              </button>
             </li>
           );
         })}
