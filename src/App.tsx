@@ -40,7 +40,7 @@ export function App() {
   // --- charms ---
   const [charms, setCharms] = useState<Charm[]>(() => loadCharms());
   const [activeCharmId, setActiveCharmId] = useState<string | null>(null);
-  const [draft, setDraft] = useState<Charm>({ id: '', name: '', abilities: [], slots: 1 });
+  const [draft, setDraft] = useState<Charm>({ id: '', name: '', abilities: [], slots: 0 });
   const [showCharmForm, setShowCharmForm] = useState(false);
 
   const persistCharms = (list: Charm[]) => {
@@ -48,7 +48,7 @@ export function App() {
     saveCharms(list);
   };
   const saveDraft = () => {
-    const abilities = draft.abilities.filter(([, p]) => p !== 0);
+    const abilities = draft.abilities.filter(([a, p]) => a !== -1 && p !== 0);
     const charm: Charm = {
       id: crypto.randomUUID?.() ?? String(Date.now()),
       name: draft.name.trim() || `${t.charm} ${charms.length + 1}`,
@@ -66,7 +66,7 @@ export function App() {
       const abilities = [...prev.abilities];
       while (abilities.length < idx + 1) abilities.push([-1, 0]);
       abilities[idx] = [ability, points];
-      return { ...prev, abilities: abilities.filter(([a]) => a !== -1) };
+      return { ...prev, abilities };
     });
   };
 
@@ -293,7 +293,7 @@ export function App() {
               <div class="charmrw" key={idx}>
                 <select
                   value={draft.abilities[idx]?.[0] ?? -1}
-                  onChange={(e) => setDraftAbility(idx as 0 | 1, parseInt((e.target as HTMLSelectElement).value, 10), draft.abilities[idx]?.[1] ?? 5)}
+                  onChange={(e) => setDraftAbility(idx as 0 | 1, parseInt((e.target as HTMLSelectElement).value, 10), draft.abilities[idx]?.[1] ?? 0)}
                 >
                   <option value="-1">—</option>
                   {sortedAbilities.map((a) => (
@@ -305,7 +305,8 @@ export function App() {
                   type="number"
                   min={-10}
                   max={15}
-                  value={draft.abilities[idx]?.[1] ?? (idx === 0 ? 5 : 0)}
+                  placeholder="0"
+                  value={draft.abilities[idx]?.[1] ?? ''}
                   onInput={(e) => setDraftAbility(idx as 0 | 1, draft.abilities[idx]?.[0] ?? -1, parseInt((e.target as HTMLInputElement).value, 10) || 0)}
                 />
               </div>
@@ -508,6 +509,7 @@ export function App() {
                 decoAvail={decoAvail}
                 onExcludePiece={excludePiece}
                 tExcludePiece={t.pieceExclude}
+                charm={r.charmUsed ? activeCharm : null}
               />
             ))}
           </>
@@ -530,8 +532,9 @@ function ResultCard(props: {
   decoAvail: (idx: number) => string;
   onExcludePiece: (key: string) => void;
   tExcludePiece: string;
+  charm: Charm | null;
 }) {
-  const { r, reqs, db, t, slotLabels, abilityName, onExclude, decoAvail, onExcludePiece, tExcludePiece } = props;
+  const { r, reqs, db, t, slotLabels, abilityName, onExclude, decoAvail, onExcludePiece, tExcludePiece, charm } = props;
   return (
     <div class="setcard">
       <div class="sethead">
@@ -557,7 +560,12 @@ function ResultCard(props: {
             </li>
           );
         })}
-        {r.charmUsed && <li class="charmline">🔮 {t.charm}</li>}
+        {r.charmUsed && charm && (
+          <li class="charmline">
+            🔮 {charm.name}:{' '}
+            {charm.abilities.map(([a, p]) => `+${p} ${abilityName(a)}`).join(', ') || '—'} · {'◯'.repeat(charm.slots)}
+          </li>
+        )}
       </ul>
       <div class="bars">
         {reqs.map((req, k) => {
